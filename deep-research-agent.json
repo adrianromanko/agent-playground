@@ -1,0 +1,1212 @@
+{
+  "name": "Deep Research Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "trigger-manual",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Initialize state\nconst topic = $input.first().json.topic || 'AI and automation trends';\nconst sessionId = `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;\n\nreturn [{\n  json: {\n    topic,\n    sessionId,\n    plan: [],\n    past_steps: [],\n    iteration_count: 0,\n    response: null,\n    novelty_score: 0\n  }\n}];"
+      },
+      "id": "init-state",
+      "name": "Init State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.7,
+          "responseFormat": "json_object"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a creative research idea generator. Generate a refined, specific research idea based on the given topic. Return JSON with: {\"idea\": \"specific research angle\", \"rationale\": \"why this is interesting\"}"
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Generate a specific, novel research idea for: \" + $json.topic }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "generate-idea",
+      "name": "Generate Idea",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.5,
+          "responseFormat": "json_object"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a research refinement specialist. Take the initial idea and refine it into a focused, actionable research question. Return JSON with: {\"refined_idea\": \"clear research question\", \"scope\": \"research boundaries\"}"
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Refine this research idea: \" + JSON.parse($json.response.choices[0].message.content).idea }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "refine-idea",
+      "name": "Refine Idea",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "qdrantCollection": {
+          "mode": "list",
+          "value": "research_ideas"
+        },
+        "options": {}
+      },
+      "id": "vector-store-insert",
+      "name": "Upsert to VectorDB",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1.3,
+      "position": [1360, 200]
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "qdrantCollection": {
+          "mode": "list",
+          "value": "research_ideas"
+        },
+        "prompt": "={{ JSON.parse($json.response.choices[0].message.content).refined_idea }}",
+        "topK": 5
+      },
+      "id": "vector-store-check",
+      "name": "Novelty Check",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1.3,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.3,
+          "responseFormat": "json_object"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a research concept extractor. Extract the core concepts from the research idea. Return JSON with: {\"title\": \"research title\", \"purpose\": \"main objective\", \"rationale\": \"why important\", \"questions\": [\"question1\", \"question2\", \"question3\", \"question4\"]}"
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Extract concepts from: \" + JSON.parse($json.response.choices[0].message.content).refined_idea }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "concept-extract",
+      "name": "Concept Extract",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [1360, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.4,
+          "responseFormat": "json_object"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a research planner. Create a step-by-step research plan. Return JSON with: {\"steps\": [\"step1 description\", \"step2 description\", ...]} with 4-8 concrete, actionable research steps."
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Create a research plan for: \" + JSON.stringify(JSON.parse($json.response.choices[0].message.content)) }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "planner",
+      "name": "Planner",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [1580, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract plan from response\nconst planData = JSON.parse($input.first().json.response.choices[0].message.content);\nconst state = $input.item(1).json;\n\nstate.plan = planData.steps || [];\nstate.concepts = JSON.parse($input.item(2).json.response.choices[0].message.content);\n\nreturn [{ json: state }];"
+      },
+      "id": "merge-plan",
+      "name": "Merge Plan to State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1800, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.response }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "equals",
+                "singleValue": null
+              }
+            },
+            {
+              "leftValue": "={{ $json.plan.length }}",
+              "rightValue": "0",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            },
+            {
+              "leftValue": "={{ $json.iteration_count }}",
+              "rightValue": "15",
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combineOperation": "all"
+        },
+        "options": {}
+      },
+      "id": "loop-condition",
+      "name": "Research Loop Condition",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2020, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pick first step from plan\nconst state = $input.first().json;\nconst currentTask = state.plan[0];\n\nreturn [{\n  json: {\n    ...state,\n    currentTask\n  }\n}];"
+      },
+      "id": "pick-task",
+      "name": "Pick Current Task",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2240, 200]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.2,
+          "responseFormat": "json_object"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a tool router. Analyze the research task and determine which tool to use. Return JSON with: {\"tool\": \"WEB_SEARCH\" | \"SCRAPE_URLS\" | \"ARXIV\" | \"WIKIPEDIA\" | \"EBI\" | \"LLM_ONLY\", \"query\": \"specific query for the tool\", \"reasoning\": \"why this tool\"}"
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Research task: \" + $json.currentTask }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "tool-router",
+      "name": "Tool Router",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [2460, 200]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ JSON.parse($json.response.choices[0].message.content).tool }}",
+                    "rightValue": "WEB_SEARCH",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "output": 0
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ JSON.parse($json.response.choices[0].message.content).tool }}",
+                    "rightValue": "ARXIV",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "output": 1
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ JSON.parse($json.response.choices[0].message.content).tool }}",
+                    "rightValue": "WIKIPEDIA",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "output": 2
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ JSON.parse($json.response.choices[0].message.content).tool }}",
+                    "rightValue": "SCRAPE_URLS",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "output": 3
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ JSON.parse($json.response.choices[0].message.content).tool }}",
+                    "rightValue": "EBI",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "output": 4
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": 5
+        }
+      },
+      "id": "tool-switch",
+      "name": "Tool Switch",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [2680, 200]
+    },
+    {
+      "parameters": {
+        "url": "=https://google.serper.dev/search",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({\"q\": JSON.parse($json.response.choices[0].message.content).query, \"num\": 10}) }}",
+        "options": {}
+      },
+      "id": "web-search",
+      "name": "Web Search (Serper)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2900, 0]
+    },
+    {
+      "parameters": {
+        "url": "=http://export.arxiv.org/api/query",
+        "method": "GET",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "search_query",
+              "value": "={{ \"all:\" + JSON.parse($json.response.choices[0].message.content).query }}"
+            },
+            {
+              "name": "max_results",
+              "value": "10"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "arxiv-search",
+      "name": "ArXiv Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2900, 120]
+    },
+    {
+      "parameters": {
+        "url": "=https://en.wikipedia.org/w/api.php",
+        "method": "GET",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "action",
+              "value": "query"
+            },
+            {
+              "name": "list",
+              "value": "search"
+            },
+            {
+              "name": "srsearch",
+              "value": "={{ JSON.parse($json.response.choices[0].message.content).query }}"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            },
+            {
+              "name": "srlimit",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "wikipedia-search",
+      "name": "Wikipedia Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2900, 240]
+    },
+    {
+      "parameters": {
+        "url": "={{ JSON.parse($json.response.choices[0].message.content).query }}",
+        "method": "GET",
+        "options": {}
+      },
+      "id": "scrape-url",
+      "name": "Scrape URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2900, 360]
+    },
+    {
+      "parameters": {
+        "url": "=https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+        "method": "GET",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ JSON.parse($json.response.choices[0].message.content).query }}"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            },
+            {
+              "name": "pageSize",
+              "value": "10"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ebi-search",
+      "name": "EBI/Europe PMC Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2900, 480]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.3
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a research assistant. Answer the research question using your knowledge."
+            },
+            {
+              "role": "user",
+              "content": "={{ JSON.parse($json.response.choices[0].message.content).query }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "llm-only",
+      "name": "LLM Only Research",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [2900, 600]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.3,
+          "responseFormat": "json_object"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a research digest specialist. Analyze the research results and create a structured digest. Return JSON with: {\"summary\": \"brief summary\", \"key_points\": [\"point1\", \"point2\", ...], \"sources\": [\"source1\", \"source2\", ...], \"relevance\": 0.0-1.0 (score how relevant this is to the research question)}"
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Task: \" + $json.currentTask + \"\\n\\nResults: \" + JSON.stringify($json) }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "digest",
+      "name": "Digest Results",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [3120, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Update state with digest if relevant\nconst digest = JSON.parse($input.first().json.response.choices[0].message.content);\nconst state = $input.item(1).json;\n\nif (digest.relevance >= 0.6) {\n  state.past_steps.push({\n    task: state.currentTask,\n    digest: digest,\n    timestamp: new Date().toISOString()\n  });\n} else {\n  state.past_steps.push({\n    task: state.currentTask,\n    skipped: true,\n    reason: \"Low relevance: \" + digest.relevance,\n    timestamp: new Date().toISOString()\n  });\n}\n\nreturn [{ json: state }];"
+      },
+      "id": "update-state",
+      "name": "Update State with Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3340, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.4,
+          "responseFormat": "json_object"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a research replanner. Based on the research done so far, either provide the final response OR continue with new steps. Return EITHER {\"response\": \"final comprehensive answer\"} OR {\"steps\": [\"new step1\", \"new step2\", ...]}. Only provide response when you have sufficient information to fully answer the research question."
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Research Topic: \" + $json.topic + \"\\n\\nConcepts: \" + JSON.stringify($json.concepts) + \"\\n\\nCompleted Steps: \" + JSON.stringify($json.past_steps) + \"\\n\\nRemaining Plan: \" + JSON.stringify($json.plan.slice(1)) }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "replan",
+      "name": "Replan",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [3560, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process replan response\nconst replanData = JSON.parse($input.first().json.response.choices[0].message.content);\nconst state = $input.first().json;\n\nstate.iteration_count += 1;\n\nif (replanData.response) {\n  // We have a final response\n  state.response = replanData.response;\n  state.plan = [];\n} else if (replanData.steps) {\n  // Continue with new steps\n  state.plan = replanData.steps;\n} else {\n  // Something went wrong, end the loop\n  state.response = \"Research completed with available information.\";\n  state.plan = [];\n}\n\nreturn [{ json: state }];"
+      },
+      "id": "process-replan",
+      "name": "Process Replan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3780, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.3,
+          "responseFormat": "json_object"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a research report writer. Create a comprehensive research report. Return JSON with: {\"introduction\": \"...\", \"research_steps\": [\"step1 summary\", ...], \"main_body\": \"detailed findings\", \"conclusion\": \"key takeaways\", \"sources\": [\"source1\", ...]}"
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Topic: \" + $json.topic + \"\\n\\nConcepts: \" + JSON.stringify($json.concepts) + \"\\n\\nResearch Steps: \" + JSON.stringify($json.past_steps) + \"\\n\\nFinal Response: \" + $json.response }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "research-report",
+      "name": "Generate Research Report",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [2240, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build research report text\nconst reportData = JSON.parse($input.first().json.response.choices[0].message.content);\n\nconst reportText = `# Research Report\\n\\n## ${reportData.title || 'Research Findings'}\\n\\n### Introduction\\n${reportData.introduction}\\n\\n### Research Steps\\n${reportData.research_steps.map((step, i) => `${i+1}. ${step}`).join('\\n')}\\n\\n### Main Findings\\n${reportData.main_body}\\n\\n### Conclusion\\n${reportData.conclusion}\\n\\n### Sources\\n${reportData.sources.map(s => `- ${s}`).join('\\n')}`;\n\nreturn [{\n  json: {\n    reportData,\n    reportText\n  }\n}];"
+      },
+      "id": "build-report-text",
+      "name": "Build Report Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2460, 500]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.7,
+          "maxTokens": 3000
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a professional journalist. Transform this research report into an engaging, well-structured article for a general audience. Make it informative yet accessible. Use proper markdown formatting with headings, lists, and emphasis."
+            },
+            {
+              "role": "user",
+              "content": "={{ $json.reportText }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "article-v1",
+      "name": "Generate Article v1",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [2680, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Strip markdown code fences if present\nlet article = $input.first().json.response.choices[0].message.content;\n\n// Remove ```markdown and ``` wrappers\narticle = article.replace(/^```markdown\\n/, '').replace(/\\n```$/, '');\narticle = article.replace(/^```\\n/, '').replace(/\\n```$/, '');\n\nreturn [{\n  json: {\n    article_v1: article\n  }\n}];"
+      },
+      "id": "strip-backticks",
+      "name": "Strip Backticks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2900, 500]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.5,
+          "maxTokens": 3000
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are an editor. Refine this article to improve flow, clarity, and engagement. Ensure proper structure with clear sections, engaging introduction, and strong conclusion. Keep the markdown formatting."
+            },
+            {
+              "role": "user",
+              "content": "={{ $json.article_v1 }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "article-v2",
+      "name": "Refine Article v2",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [3120, 500]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.7
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are an image prompt specialist. Create a detailed DALL-E 3 prompt for an article header image. The prompt should describe a professional, visually striking image that captures the essence of the article. Be specific about style, composition, and mood."
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Create an image prompt for this article: \" + $json.article_v1.substring(0, 500) }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "image-prompt",
+      "name": "Generate Image Prompt",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [3340, 500]
+    },
+    {
+      "parameters": {
+        "resource": "image",
+        "operation": "generate",
+        "prompt": "={{ $json.response.choices[0].message.content }}",
+        "options": {
+          "model": "dall-e-3",
+          "size": "1024x1024",
+          "quality": "hd"
+        }
+      },
+      "id": "generate-image",
+      "name": "Generate Image (DALL-E 3)",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [3560, 500]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o",
+        "options": {
+          "temperature": 0.3,
+          "responseFormat": "json_object"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a Docusaurus front matter generator. Create front matter for a blog post. Return JSON with: {\"title\": \"...\", \"description\": \"...\", \"slug\": \"url-friendly-slug\", \"authors\": [\"research-agent\"], \"tags\": [\"tag1\", \"tag2\", ...], \"date\": \"YYYY-MM-DD\"}"
+            },
+            {
+              "role": "user",
+              "content": "={{ \"Create front matter for: \" + $json.article_v1.substring(0, 500) }}"
+            }
+          ]
+        },
+        "resource": "text",
+        "operation": "message"
+      },
+      "id": "docusaurus-frontmatter",
+      "name": "Generate Docusaurus Front Matter",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [3780, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Combine everything for final output\nconst state = $input.item(0).json;\nconst reportData = $input.item(1).json.reportData;\nconst reportText = $input.item(1).json.reportText;\nconst article = $input.item(2).json.response.choices[0].message.content;\nconst frontMatter = JSON.parse($input.item(3).json.response.choices[0].message.content);\nconst imageUrl = $input.item(4).json.response.data[0].url;\n\nconst timestamp = new Date().toISOString().split('T')[0];\nconst uuid = state.sessionId.split('_')[2];\nconst dirName = `${timestamp}-${uuid}`;\n\n// Build Docusaurus post\nconst docusaurusPost = `---\ntitle: \"${frontMatter.title}\"\ndescription: \"${frontMatter.description}\"\nslug: ${frontMatter.slug}\nauthors: ${JSON.stringify(frontMatter.authors)}\ntags: ${JSON.stringify(frontMatter.tags)}\ndate: ${frontMatter.date}\nimage: ./image.png\n---\n\n${article}`;\n\nreturn [{\n  json: {\n    sessionId: state.sessionId,\n    topic: state.topic,\n    dirName,\n    reportText,\n    reportData,\n    article,\n    docusaurusPost,\n    frontMatter,\n    imageUrl,\n    iterations: state.iteration_count,\n    research_steps_completed: state.past_steps.length,\n    outputPath: `/data/articles/${dirName}/`\n  }\n}];"
+      },
+      "id": "final-output",
+      "name": "Prepare Final Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [4000, 400]
+    },
+    {
+      "parameters": {
+        "content": "## Deep Research Agent\n\n**Workflow Overview:**\n1. Generate & refine research idea\n2. Check novelty with vector DB\n3. Extract concepts & create plan\n4. Research loop (max 15 iterations)\n5. Generate report & article\n6. Create image & Docusaurus post\n\n**Prerequisites:**\n- OpenAI API Key\n- Qdrant Vector DB (or Pinecone/Weaviate)\n- Serper API (optional, for web search)\n- File system access for output"
+      },
+      "id": "sticky-note-1",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [220, 180]
+    },
+    {
+      "parameters": {
+        "content": "## Research Loop\n\nLoop continues while:\n- No final response\n- Plan has steps\n- Iteration count < 15\n\nEach iteration:\n1. Pick task from plan\n2. Route to appropriate tool\n3. Digest results\n4. Replan or conclude"
+      },
+      "id": "sticky-note-2",
+      "name": "Sticky Note 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [2000, 80]
+    },
+    {
+      "parameters": {
+        "content": "## Research Tools\n\n- **WEB_SEARCH**: Serper API for web results\n- **ARXIV**: Academic papers\n- **WIKIPEDIA**: General knowledge\n- **SCRAPE_URLS**: Custom URL extraction\n- **EBI**: Europe PMC for life sciences\n- **LLM_ONLY**: Direct LLM reasoning"
+      },
+      "id": "sticky-note-3",
+      "name": "Sticky Note 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [2860, -120]
+    },
+    {
+      "parameters": {
+        "content": "## Output Generation\n\n1. Research Report (structured)\n2. Article v1 (journalist style)\n3. Article v2 (refined)\n4. Image (DALL-E 3)\n5. Docusaurus post (with front matter)\n\nAll files can be written to `/data/articles/<date>-<uuid>/`"
+      },
+      "id": "sticky-note-4",
+      "name": "Sticky Note 4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [3340, 680]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Init State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Init State": {
+      "main": [
+        [
+          {
+            "node": "Generate Idea",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Idea": {
+      "main": [
+        [
+          {
+            "node": "Refine Idea",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refine Idea": {
+      "main": [
+        [
+          {
+            "node": "Novelty Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Novelty Check": {
+      "main": [
+        [
+          {
+            "node": "Concept Extract",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Upsert to VectorDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Concept Extract": {
+      "main": [
+        [
+          {
+            "node": "Planner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Planner": {
+      "main": [
+        [
+          {
+            "node": "Merge Plan to State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Plan to State": {
+      "main": [
+        [
+          {
+            "node": "Research Loop Condition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research Loop Condition": {
+      "main": [
+        [
+          {
+            "node": "Pick Current Task",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Generate Research Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Current Task": {
+      "main": [
+        [
+          {
+            "node": "Tool Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool Router": {
+      "main": [
+        [
+          {
+            "node": "Tool Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool Switch": {
+      "main": [
+        [
+          {
+            "node": "Web Search (Serper)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ArXiv Search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wikipedia Search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Scrape URL",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "EBI/Europe PMC Search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM Only Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Web Search (Serper)": {
+      "main": [
+        [
+          {
+            "node": "Digest Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ArXiv Search": {
+      "main": [
+        [
+          {
+            "node": "Digest Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wikipedia Search": {
+      "main": [
+        [
+          {
+            "node": "Digest Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape URL": {
+      "main": [
+        [
+          {
+            "node": "Digest Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "EBI/Europe PMC Search": {
+      "main": [
+        [
+          {
+            "node": "Digest Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Only Research": {
+      "main": [
+        [
+          {
+            "node": "Digest Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Digest Results": {
+      "main": [
+        [
+          {
+            "node": "Update State with Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update State with Digest": {
+      "main": [
+        [
+          {
+            "node": "Replan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replan": {
+      "main": [
+        [
+          {
+            "node": "Process Replan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Replan": {
+      "main": [
+        [
+          {
+            "node": "Research Loop Condition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Research Report": {
+      "main": [
+        [
+          {
+            "node": "Build Report Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Report Text": {
+      "main": [
+        [
+          {
+            "node": "Generate Article v1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Article v1": {
+      "main": [
+        [
+          {
+            "node": "Strip Backticks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Strip Backticks": {
+      "main": [
+        [
+          {
+            "node": "Refine Article v2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Generate Image Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refine Article v2": {
+      "main": [
+        [
+          {
+            "node": "Prepare Final Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Image Prompt": {
+      "main": [
+        [
+          {
+            "node": "Generate Image (DALL-E 3)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Generate Docusaurus Front Matter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Image (DALL-E 3)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Final Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Docusaurus Front Matter": {
+      "main": [
+        [
+          {
+            "node": "Prepare Final Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2025-10-13T00:00:00.000Z",
+  "versionId": "1"
+}
